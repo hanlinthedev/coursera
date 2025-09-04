@@ -2,7 +2,6 @@ import {
   CallHandler,
   ExecutionContext,
   HttpException,
-  HttpStatus,
   Injectable,
   Logger,
   NestInterceptor,
@@ -10,10 +9,6 @@ import {
 import { Request, Response } from 'express';
 import { catchError, map, Observable, tap, throwError } from 'rxjs';
 import { v4 as uuidv4 } from 'uuid';
-
-interface AuthenticatedUser {
-  email: string;
-}
 
 @Injectable()
 export class LoggingInterceptor implements NestInterceptor {
@@ -31,13 +26,13 @@ export class LoggingInterceptor implements NestInterceptor {
     const originalUrl = request.originalUrl;
     const user = request?.user;
     const userEmail = user?.email || 'unknown';
-    const payload = request.body || [];
+    const payload: unknown = request.body ?? [];
     const method = request.method;
     const responseStatus = response.statusCode;
 
     return next.handle().pipe(
       tap(() => {}),
-      map((data) => {
+      map((data: unknown) => {
         const responseTime = Date.now() - requestTime;
         this.logger.log({
           traceId,
@@ -57,25 +52,36 @@ export class LoggingInterceptor implements NestInterceptor {
           data: data,
         };
       }),
-      catchError((error) => {
+      catchError((error: unknown) => {
         const responseTime = Date.now() - requestTime;
-        const status =
-          error instanceof HttpException
-            ? error.getStatus()
-            : HttpStatus.INTERNAL_SERVER_ERROR;
+        if (error instanceof HttpException) {
+          this.logger.warn({
+            traceId,
+            requestTime,
+            serviceName,
+            userEmail,
+            originalUrl,
+            payload,
+            method,
+            responseStatus,
+            data: error instanceof Error ? error.stack : JSON.stringify(error),
+            responseTime,
+          });
+        } else {
+          this.logger.error({
+            traceId,
+            requestTime,
+            serviceName,
+            userEmail,
+            originalUrl,
+            payload,
+            method,
+            responseStatus,
+            data: error instanceof Error ? error.stack : JSON.stringify(error),
+            responseTime,
+          });
+        }
 
-        this.logger.error(
-          `[EXEC][${traceId}] Failed request to service: ${serviceName}  from user: ${userEmail} - ${method} ${originalUrl} - ${responseTime}ms - Status: ${status}`,
-          error.stack,
-        );
-
-        // You can also log the error message or any specific error details.
-        this.logger.error(
-          `[ERROR DETAILS][${traceId}] for ${request.originalUrl}: ${JSON.stringify(error)}`,
-        );
-
-        // It's crucial to re-throw the error so it can be caught by NestJS's exception filters
-        // and sent back to the client as a proper HTTP error response.
         return throwError(() => error);
       }),
     );
